@@ -24,6 +24,37 @@ Click the indicator for details and check timestamps. If it disappears after log
 | SSD endurance | Reported remaining endurance ≤ 5% | 5 min |
 | Backups | Failed or aborted recent backup tasks, within 7 days | 5 min |
 
+## What changes on the host?
+
+The installer makes privileged changes to the Proxmox web UI, not to the storage or virtualization configuration.
+
+| File or directory | Change |
+| --- | --- |
+| `/usr/share/pve-manager/index.html.tpl` | Adds one `<script>` tag to load the health indicator; existing Proxmox JavaScript bundles are not edited. |
+| `/usr/share/pve-manager/js/zfs-health-alert.js` | Creates or updates the browser-side monitor. |
+| `/usr/local/share/pve-health-ui/zfs-health-alert.js` | Stores the canonical copy for reapplying the UI patch. |
+| `/usr/local/sbin/pve-health-ui-patch` | Installs the patch, verification and removal helper. |
+| `/etc/apt/apt.conf.d/99-pve-health-ui` | Adds a `DPkg::Post-Invoke` hook to attempt to reapply the patch after package operations. |
+| `/var/backups/pve-health-ui/` | Stores a copy of the UI template and any existing monitor JavaScript before installation. |
+
+**Runtime impact:** Installation and removal can reload `pveproxy`, briefly affecting access to the web interface or API. No host reboot or guest shutdown is requested. The indicator runs in the browser and periodically queries the existing Proxmox API; multiple open UI sessions generate additional requests.
+
+**What is not changed:** VM and container configurations, virtual disks, ZFS/RAID/LVM configuration, storage definitions, backup jobs, networking, authentication and permissions. Health checks only read API data. No packages, new services or external agents are installed.
+
+**Removal:** Uninstall removes the added script reference, monitor files, helper and APT hook. It preserves unrelated template changes and retains the backups. It does not automatically restore an older full template. A failed installation is not automatically rolled back.
+
+## Run without installing
+
+After downloading the script, preview its commands, monitored conditions and polling intervals:
+
+```bash
+bash proxmox-health-ui-public.sh
+# or
+bash proxmox-health-ui-public.sh help
+```
+
+Both commands display help only. They require no root access, do not modify files, and do not install anything. They list the health checks but do not execute them. The `check` command verifies an existing installation, not the host's health. This version has no standalone CLI health scan; health monitoring takes place in the installed web UI.
+
 ## Installation
 
 **Requirements:** a single-node Proxmox VE host, root access, Bash, Python 3 and a modern browser. Your Proxmox account must have sufficient API read permissions for the checks.
@@ -34,24 +65,33 @@ Download [`proxmox-health-ui-public.sh`](proxmox-health-ui-public.sh), copy it t
 bash proxmox-health-ui-public.sh install
 ```
 
-Open Proxmox or refresh the existing page with **Ctrl+F5**. No node name or storage identifiers need to be configured.
+The `install` command performs the following actions, in order:
+
+1. Checks root access, required tools and the presence of the expected UI template; warns if the PVE version differs from the compatibility target.
+2. Backs up the original template and any existing monitor JavaScript.
+3. Writes the monitor and patch helper to the host.
+4. Checks the template anchor, deploys the JavaScript and adds its script reference; reloads the active `pveproxy` service only if the UI files changed.
+5. Verifies the script reference and that the deployed JavaScript matches the canonical copy.
+6. Installs the APT hook to attempt to reapply the patch after package operations.
+
+Run the same `install` command again to update an existing installation. The patch helper avoids duplicate script references.
+
+Open Proxmox or refresh the existing page with **Ctrl+F5**. No node name or storage identifiers need to be configured. The installer does not run the health checks itself; the browser starts them when the modified UI loads.
 
 ## Commands
 
 | Command | Action |
 | --- | --- |
 | `bash proxmox-health-ui-public.sh install` | Install or update |
-| `bash proxmox-health-ui-public.sh check` | Verify the installed script and UI reference |
+| `bash proxmox-health-ui-public.sh check` | Read-only verification of the deployed script and UI reference; requires root and an installed monitor |
 | `bash proxmox-health-ui-public.sh uninstall` | Remove the monitor and APT hook |
 | `bash proxmox-health-ui-public.sh help` | Display usage and health checks |
-
-Running without arguments only displays help.
 
 ## How it works
 
 The installer adds a JavaScript file and a script reference to the Proxmox web UI template. Checks use authenticated, same-origin, read-only Proxmox API requests. No API tokens, external services or additional monitoring daemons are required.
 
-An APT hook attempts to reapply the modification after package updates. An unrecognized UI template is rejected rather than patched blindly. Installation and removal can reload `pveproxy`; installation backups are retained in `/var/backups/pve-health-ui/`.
+The patch helper checks for the expected Proxmox script anchor before modifying the template. If the anchor is missing or ambiguous, the patch is rejected. The APT hook reports patch failures without intentionally blocking the package operation.
 
 ## Important limitations
 
